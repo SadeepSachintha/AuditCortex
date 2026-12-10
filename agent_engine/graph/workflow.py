@@ -18,6 +18,14 @@ from agent_engine.agents.debate_protocol import AdversarialDebateProtocol
 from agent_engine.parsers.call_graph_engine import InterproceduralCallGraphEngine
 from agent_engine.agents.poc_verifier import PoCVerifierAgent
 from agent_engine.parsers.policy_engine import SecurityPolicyEngine
+from agent_engine.security import (
+    MAX_FILE_BYTES,
+    MAX_FILES_COUNT,
+    MAX_PAYLOAD_BYTES,
+    redact_secrets_from_text,
+    validate_repo_relative_path,
+    validate_unified_diff_paths,
+)
 
 
 class ReviewGraphWorkflow:
@@ -47,6 +55,26 @@ class ReviewGraphWorkflow:
         start_time = time.time()
         session_uuid = session_id or str(uuid.uuid4())
         all_logs: List[Dict[str, Any]] = []
+
+        if len(files) > MAX_FILES_COUNT:
+            raise ValueError(f"Too many files submitted ({len(files)} > {MAX_FILES_COUNT}).")
+
+        sanitized_files: Dict[str, str] = {}
+        total_bytes = 0
+        for raw_path, content in files.items():
+            safe_path = validate_repo_relative_path(raw_path)
+            content_bytes = len((content or "").encode("utf-8"))
+            if content_bytes > MAX_FILE_BYTES:
+                raise ValueError(f"File {safe_path!r} exceeds maximum allowed size.")
+            total_bytes += content_bytes
+            if total_bytes > MAX_PAYLOAD_BYTES:
+                raise ValueError("Total files payload exceeds maximum allowed size.")
+            sanitized_files[safe_path] = content
+
+        if raw_diff is not None:
+            validate_unified_diff_paths(raw_diff)
+
+        files = sanitized_files
 
         # Graph State
         state = {
@@ -259,14 +287,14 @@ class ReviewGraphWorkflow:
                 f"### 🛡️ AuditCortex Security Advisory\n\n"
                 f"**Severity**: `{finding.get('severity')}` | **CWE**: `{finding.get('cwe_id')}` | **Confidence**: `{int(finding.get('confidence_score', 0.9) * 100)}%`\n\n"
                 f"**Vulnerability**: **{finding.get('title')}**\n\n"
-                f"{finding.get('description')}\n\n"
-                f"> **Security Critic Analysis**: {finding.get('critic_reasoning')}\n\n"
+                f"{redact_secrets_from_text(str(finding.get('description', '')))}\n\n"
+                f"> **Security Critic Analysis**: {redact_secrets_from_text(str(finding.get('critic_reasoning', '')))}\n\n"
             )
 
             if suggested_code:
                 comment_md += (
                     f"#### ⚡ Suggested Fix (AST-Verified):\n"
-                    f"```suggestion\n{suggested_code}\n```\n"
+                    f"```suggestion\n{redact_secrets_from_text(suggested_code)}\n```\n"
                 )
 
             comments.append({

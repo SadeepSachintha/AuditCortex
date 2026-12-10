@@ -42,11 +42,19 @@ class AgentEngineClient
     {
         // 1. Try FastAPI HTTP endpoint
         try {
-            $response = Http::timeout(60)->post("{$this->baseUrl}/api/analyze", [
-                'session_id' => $sessionId,
-                'files' => $files,
-                'raw_diff' => $rawDiff,
-            ]);
+            $headers = [];
+            $apiToken = config('services.agent_engine.api_token');
+            if (!empty($apiToken)) {
+                $headers['X-Agent-Engine-Token'] = $apiToken;
+            }
+
+            $response = Http::withHeaders($headers)
+                ->timeout(60)
+                ->post("{$this->baseUrl}/api/analyze", [
+                    'session_id' => $sessionId,
+                    'files' => $files,
+                    'raw_diff' => $rawDiff,
+                ]);
 
             if ($response->successful()) {
                 return $response->json();
@@ -62,13 +70,27 @@ class AgentEngineClient
     protected function executeDirectPythonAnalysis(array $files, ?string $sessionId, ?string $rawDiff): array
     {
         $payload = json_encode(['files' => $files, 'session_id' => $sessionId, 'raw_diff' => $rawDiff]);
-        $tempInput = str_replace('\\', '/', tempnam(sys_get_temp_dir(), 'ac_pr_'));
+        $tempInput = tempnam(sys_get_temp_dir(), 'ac_pr_');
+        if ($tempInput === false) {
+            throw new \RuntimeException('Failed to create temporary input file for agent review.');
+        }
+
         file_put_contents($tempInput, $payload);
+        @chmod($tempInput, 0600);
 
-        $pythonCmd = "python -c \"import sys, json, asyncio; from agent_engine.graph.workflow import ReviewGraphWorkflow; data = json.load(open('{$tempInput}')); wf = ReviewGraphWorkflow(); res = asyncio.run(wf.run(data['files'], data.get('session_id'), data.get('raw_diff'))); print(json.dumps(res))\"";
+        $inlineScript = 'import sys, json, asyncio; from agent_engine.graph.workflow import ReviewGraphWorkflow; '
+            . 'data = json.load(open(sys.argv[1], "r", encoding="utf-8")); '
+            . 'wf = ReviewGraphWorkflow(); '
+            . 'res = asyncio.run(wf.run(data["files"], data.get("session_id"), data.get("raw_diff"))); '
+            . 'print(json.dumps(res))';
 
-        $result = Process::path(base_path())->run($pythonCmd);
-        @unlink($tempInput);
+        $pythonBin = PHP_OS_FAMILY === 'Windows' ? 'python' : 'python3';
+
+        try {
+            $result = Process::path(base_path())->run([$pythonBin, '-c', $inlineScript, $tempInput]);
+        } finally {
+            @unlink($tempInput);
+        }
 
         if ($result->successful()) {
             $decoded = json_decode($result->output(), true);

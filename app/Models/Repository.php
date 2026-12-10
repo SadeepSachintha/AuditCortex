@@ -12,6 +12,11 @@ class Repository extends Model
 
     protected $guarded = [];
 
+    protected $hidden = [
+        'webhook_secret',
+        'access_token',
+    ];
+
     protected $casts = [
         'is_active' => 'boolean',
         'settings' => 'array',

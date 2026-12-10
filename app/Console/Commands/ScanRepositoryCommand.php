@@ -196,19 +196,30 @@ class ScanRepositoryCommand extends Command
     protected function collectFiles(string $path): array
     {
         $files = [];
+        $realRoot = realpath($path);
+        if ($realRoot === false) {
+            return $files;
+        }
 
         if (is_file($path)) {
-            $rel = basename($path);
-            $files[$rel] = file_get_contents($path);
+            if (is_link($path)) {
+                return $files;
+            }
+            $rel = basename($realRoot);
+            $files[$rel] = file_get_contents($realRoot);
             return $files;
         }
 
         $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($path, \RecursiveDirectoryIterator::SKIP_DOTS),
+            new \RecursiveDirectoryIterator($realRoot, \RecursiveDirectoryIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::SELF_FIRST
         );
 
         foreach ($iterator as $item) {
+            if ($item->isLink()) {
+                continue;
+            }
+
             if ($item->isDir()) {
                 if (in_array($item->getFilename(), $this->ignoreDirectories)) {
                     // Skip directory
@@ -217,23 +228,28 @@ class ScanRepositoryCommand extends Command
             } elseif ($item->isFile()) {
                 $ext = strtolower($item->getExtension());
                 if (in_array($ext, $this->supportedExtensions)) {
-                    // Check if file is inside ignored path
                     $fullPath = $item->getPathname();
+                    $realFile = realpath($fullPath);
+                    if ($realFile === false || !str_starts_with($realFile, $realRoot . DIRECTORY_SEPARATOR)) {
+                        continue;
+                    }
+
+                    // Check if file is inside ignored path
                     $skip = false;
                     foreach ($this->ignoreDirectories as $ignored) {
                         if (
-                            str_contains($fullPath, DIRECTORY_SEPARATOR . $ignored . DIRECTORY_SEPARATOR) ||
-                            str_contains($fullPath, '/' . $ignored . '/') ||
-                            str_ends_with($fullPath, DIRECTORY_SEPARATOR . $ignored) ||
-                            str_ends_with($fullPath, '/' . $ignored)
+                            str_contains($realFile, DIRECTORY_SEPARATOR . $ignored . DIRECTORY_SEPARATOR) ||
+                            str_contains($realFile, '/' . $ignored . '/') ||
+                            str_ends_with($realFile, DIRECTORY_SEPARATOR . $ignored) ||
+                            str_ends_with($realFile, '/' . $ignored)
                         ) {
                             $skip = true;
                             break;
                         }
                     }
                     if (!$skip && $item->getSize() < 500000) { // Limit to 500KB per file
-                        $relPath = ltrim(str_replace($path, '', $fullPath), DIRECTORY_SEPARATOR);
-                        $files[$relPath] = file_get_contents($fullPath);
+                        $relPath = ltrim(str_replace($realRoot, '', $realFile), DIRECTORY_SEPARATOR);
+                        $files[$relPath] = file_get_contents($realFile);
                     }
                 }
             }

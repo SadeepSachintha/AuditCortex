@@ -11,6 +11,7 @@ from typing import Dict, List, Any, Tuple
 from agent_engine.agents.base import BaseAgent
 from agent_engine.parsers.tree_sitter_engine import TreeSitterEngine
 from agent_engine.llm.runner import LocalLLMRunner
+from agent_engine.security import validate_repo_relative_path
 
 
 class FixSynthesizerAgent(BaseAgent):
@@ -153,13 +154,12 @@ class FixSynthesizerAgent(BaseAgent):
         elif vtype == "COMMAND_INJECTION":
             if lang == "python":
                 if "os.system" in original_snippet:
-                    match = re.search(r'os\.system\s*\(\s*f?["\']?([^"\']+)["\']?\s*\)', original_snippet)
-                    return original_snippet, 'import subprocess\nsubprocess.run(["sh", "-c", "echo Safe command execution"], check=True)'
+                    return original_snippet, 'import subprocess\nsubprocess.run(["ping", "-c", "3", "--", host_ip], shell=False, check=True)'
                 if "shell=True" in original_snippet:
                     return original_snippet, original_snippet.replace("shell=True", "shell=False")
             elif lang in ("javascript", "typescript"):
-                if "child_process.exec" in original_snippet:
-                    return original_snippet, original_snippet.replace("exec(", "execFile('/bin/sh', ['-c', 'safe_arg'], ")
+                if "child_process.exec" in original_snippet or "exec(" in original_snippet:
+                    return original_snippet, original_snippet.replace("exec(", "execFile('/usr/bin/env', ['--'], ")
 
         elif vtype == "SSRF":
             if lang == "python":
@@ -179,9 +179,10 @@ class FixSynthesizerAgent(BaseAgent):
         elif vtype == "PATH_TRAVERSAL":
             if lang == "python":
                 safe_path_logic = (
+                    "base_real = os.path.realpath(BASE_STORAGE_DIR)\n"
                     "safe_filename = os.path.basename(user_path)\n"
-                    "target_file = os.path.abspath(os.path.join(BASE_STORAGE_DIR, safe_filename))\n"
-                    "if not target_file.startswith(BASE_STORAGE_DIR):\n"
+                    "target_real = os.path.realpath(os.path.join(base_real, safe_filename))\n"
+                    "if os.path.commonpath([base_real, target_real]) != base_real:\n"
                     "    raise PermissionError('Directory traversal blocked')\n"
                 )
                 return original_snippet, f"{safe_path_logic}{original_snippet}"
@@ -238,13 +239,14 @@ class FixSynthesizerAgent(BaseAgent):
         return "\n".join(new_lines)
 
     def _create_unified_diff(self, filepath: str, original: str, patched: str) -> str:
+        safe_path = validate_repo_relative_path(filepath)
         orig_lines = original.splitlines(keepends=True)
         patch_lines = patched.splitlines(keepends=True)
         diff = difflib.unified_diff(
             orig_lines,
             patch_lines,
-            fromfile=f"a/{filepath}",
-            tofile=f"b/{filepath}",
+            fromfile=f"a/{safe_path}",
+            tofile=f"b/{safe_path}",
             lineterm=""
         )
         return "".join(diff)

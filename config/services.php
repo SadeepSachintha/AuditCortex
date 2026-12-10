@@ -37,12 +37,28 @@ return [
 
     'github' => [
         'webhook_secret' => env('GITHUB_WEBHOOK_SECRET'),
+        'max_webhook_bytes' => (int) env('GITHUB_WEBHOOK_MAX_BYTES', 5242880),
+        'delivery_ttl_seconds' => (int) env('GITHUB_WEBHOOK_DELIVERY_TTL', 86400),
         'app_id' => env('GITHUB_APP_ID'),
         'private_key' => env('GITHUB_PRIVATE_KEY'),
     ],
 
+    'gitlab' => [
+        'webhook_secret' => env('GITLAB_WEBHOOK_SECRET'),
+        'max_webhook_bytes' => (int) env('GITLAB_WEBHOOK_MAX_BYTES', 5242880),
+        'delivery_ttl_seconds' => (int) env('GITLAB_WEBHOOK_DELIVERY_TTL', 86400),
+    ],
+
     'agent_engine' => [
         'url' => env('AGENT_ENGINE_URL', 'http://127.0.0.1:8080'),
+        'api_token' => env('AGENT_ENGINE_API_TOKEN'),
+    ],
+
+    'auditcortex' => [
+        'allow_simulation' => filter_var(
+            env('AUDITCORTEX_ALLOW_SIMULATION', env('APP_ENV', 'local') !== 'production'),
+            FILTER_VALIDATE_BOOLEAN
+        ),
     ],
 
 ];

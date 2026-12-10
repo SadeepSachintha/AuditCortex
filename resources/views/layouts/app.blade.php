@@ -15,8 +15,8 @@
     <link rel="stylesheet" href="{{ asset('css/auditcortex.css') }}">
 
     <!-- Vue 3 and Axios via ESM / CDN for immediate, zero-build-friction reactivity -->
-    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+    <script src="https://unpkg.com/vue@3.5.13/dist/vue.global.prod.js" crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/axios@1.7.9/dist/axios.min.js" crossorigin="anonymous"></script>
 
     @stack('styles')
 </head>
@@ -44,7 +44,7 @@
                 ⚡ Webhook Simulator
             </button>
 
-            <a href="https://github.com" target="_blank" class="btn btn-primary" style="font-size: 0.8125rem;">
+            <a href="https://github.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="font-size: 0.8125rem;">
                 GitHub App
             </a>
         </div>

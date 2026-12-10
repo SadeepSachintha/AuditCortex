@@ -15,11 +15,11 @@ class GitHubWebhookService
 {
     public function verifyGitHubSignature(string $payload, ?string $signatureHeader, ?string $secret): bool
     {
-        if (empty($secret)) {
-            return true; // Secret optional in development / simulation mode
+        if (empty($secret) || empty($signatureHeader)) {
+            return false;
         }
 
-        if (empty($signatureHeader) || !Str::startsWith($signatureHeader, 'sha256=')) {
+        if (preg_match('/^sha256=[0-9a-f]{64}$/', $signatureHeader) !== 1) {
             return false;
         }
 
@@ -27,7 +27,58 @@ class GitHubWebhookService
         return hash_equals($expectedSignature, $signatureHeader);
     }
 
-    public function handlePullRequestEvent(array $payload): ?ReviewSession
+    public function isValidRepoFullName(?string $name): bool
+    {
+        if (empty($name) || str_contains($name, '..')) {
+            return false;
+        }
+        return preg_match('/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/', $name) === 1;
+    }
+
+    public function isValidGitRef(?string $ref): bool
+    {
+        if (empty($ref) || str_starts_with($ref, '-') || str_contains($ref, '..') || str_contains($ref, '@{') || str_ends_with($ref, '.lock')) {
+            return false;
+        }
+        return preg_match('/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,254}$/', $ref) === 1;
+    }
+
+    public function sanitizeHttpsUrl(?string $url): ?string
+    {
+        if (empty($url) || !filter_var($url, FILTER_VALIDATE_URL)) {
+            return null;
+        }
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        return $scheme === 'https' ? $url : null;
+    }
+
+    public function sanitizeRelativePath(string $path): ?string
+    {
+        if ($path === '' || str_contains($path, "\0") || preg_match('/[\x00-\x1F\x7F]/', $path)) {
+            return null;
+        }
+        if (preg_match('/^[A-Za-z]:/', $path) || str_starts_with($path, '/') || str_starts_with($path, '\\')) {
+            return null;
+        }
+
+        $normalized = str_replace('\\', '/', $path);
+        while (str_starts_with($normalized, './')) {
+            $normalized = substr($normalized, 2);
+        }
+        if ($normalized === '') {
+            return null;
+        }
+
+        foreach (explode('/', $normalized) as $seg) {
+            if ($seg === '' || $seg === '.' || $seg === '..' || str_starts_with($seg, '-')) {
+                return null;
+            }
+        }
+
+        return $normalized;
+    }
+
+    public function handlePullRequestEvent(array $payload, bool $allowCustomFiles = false): ?ReviewSession
     {
         $action = $payload['action'] ?? 'opened';
         if (!in_array($action, ['opened', 'synchronize', 'reopened', 'review_requested'])) {
@@ -41,10 +92,30 @@ class GitHubWebhookService
             return null;
         }
 
-        $repoFullName = $repoData['full_name'] ?? 'default/repo';
+        $repoFullName = $repoData['full_name'] ?? null;
+        if (!$this->isValidRepoFullName(is_string($repoFullName) ? $repoFullName : null)) {
+            Log::warning('Rejected pull_request webhook with invalid repository full_name.');
+            return null;
+        }
+
         $repoNameParts = explode('/', $repoFullName);
-        $owner = $repoNameParts[0] ?? 'owner';
-        $repoName = $repoNameParts[1] ?? $repoFullName;
+        $owner = $repoNameParts[0];
+        $repoName = $repoNameParts[1];
+
+        $defaultBranch = $repoData['default_branch'] ?? 'main';
+        if (!$this->isValidGitRef(is_string($defaultBranch) ? $defaultBranch : null)) {
+            $defaultBranch = 'main';
+        }
+
+        $headBranch = $prData['head']['ref'] ?? 'feature';
+        if (!$this->isValidGitRef(is_string($headBranch) ? $headBranch : null)) {
+            $headBranch = 'feature';
+        }
+
+        $baseBranch = $prData['base']['ref'] ?? 'main';
+        if (!$this->isValidGitRef(is_string($baseBranch) ? $baseBranch : null)) {
+            $baseBranch = 'main';
+        }
 
         // Create or update repository
         $repository = Repository::firstOrCreate(
@@ -53,7 +124,7 @@ class GitHubWebhookService
                 'provider' => 'github',
                 'name' => $repoName,
                 'owner' => $owner,
-                'default_branch' => $repoData['default_branch'] ?? 'main',
+                'default_branch' => $defaultBranch,
                 'is_active' => true,
             ]
         );
@@ -62,19 +133,19 @@ class GitHubWebhookService
         $pullRequest = PullRequest::updateOrCreate(
             [
                 'repository_id' => $repository->id,
-                'pr_number' => $prData['number'] ?? 1,
+                'pr_number' => (int) ($prData['number'] ?? 1),
             ],
             [
-                'title' => $prData['title'] ?? 'Pull Request #' . ($prData['number'] ?? 1),
+                'title' => $prData['title'] ?? 'Pull Request #' . (int) ($prData['number'] ?? 1),
                 'description' => $prData['body'] ?? '',
-                'head_branch' => $prData['head']['ref'] ?? 'feature',
-                'base_branch' => $prData['base']['ref'] ?? 'main',
+                'head_branch' => $headBranch,
+                'base_branch' => $baseBranch,
                 'head_sha' => $prData['head']['sha'] ?? 'head-sha-' . substr(md5(time()), 0, 8),
                 'base_sha' => $prData['base']['sha'] ?? 'base-sha',
                 'author_username' => $prData['user']['login'] ?? 'contributor',
-                'author_avatar_url' => $prData['user']['avatar_url'] ?? null,
+                'author_avatar_url' => $this->sanitizeHttpsUrl($prData['user']['avatar_url'] ?? null),
                 'status' => $prData['state'] ?? 'open',
-                'diff_url' => $prData['diff_url'] ?? null,
+                'diff_url' => $this->sanitizeHttpsUrl($prData['diff_url'] ?? null),
             ]
         );
 
@@ -87,7 +158,7 @@ class GitHubWebhookService
         ]);
 
         // Dispatch background or synchronous analysis job
-        $files = $this->extractFilesFromPayload($payload);
+        $files = $this->extractFilesFromPayload($payload, $allowCustomFiles);
         AnalyzePullRequestJob::dispatch($session->id, $files, $pullRequest->raw_diff);
 
         return $session;
@@ -100,7 +171,7 @@ class GitHubWebhookService
         $repo = $pr->repository;
 
         // If repository has access token, invoke real GitHub API
-        if (!empty($repo->access_token)) {
+        if (!empty($repo->access_token) && $this->isValidRepoFullName($repo->repo_full_name)) {
             try {
                 $endpoint = "https://api.github.com/repos/{$repo->repo_full_name}/pulls/{$pr->pr_number}/comments";
                 $response = Http::withToken($repo->access_token)
@@ -165,7 +236,7 @@ class GitHubWebhookService
         $githubCheckRunId = null;
 
         // If repository has access token, invoke real GitHub Check Runs API
-        if (!empty($repo->access_token)) {
+        if (!empty($repo->access_token) && $this->isValidRepoFullName($repo->repo_full_name)) {
             try {
                 $endpoint = "https://api.github.com/repos/{$repo->repo_full_name}/check-runs";
                 $response = Http::withToken($repo->access_token)
@@ -238,11 +309,18 @@ class GitHubWebhookService
         return $remediation;
     }
 
-    protected function extractFilesFromPayload(array $payload): array
+    protected function extractFilesFromPayload(array $payload, bool $allowCustomFiles = false): array
     {
-        // Custom files payload if injected via simulation or webhook attachment
-        if (isset($payload['_custom_files']) && is_array($payload['_custom_files'])) {
-            return $payload['_custom_files'];
+        // Custom files payload only accepted from explicitly enabled simulation flow
+        if ($allowCustomFiles && isset($payload['_custom_files']) && is_array($payload['_custom_files'])) {
+            $sanitized = [];
+            foreach ($payload['_custom_files'] as $path => $content) {
+                $safePath = $this->sanitizeRelativePath((string) $path);
+                if ($safePath !== null && is_string($content)) {
+                    $sanitized[$safePath] = $content;
+                }
+            }
+            return $sanitized;
         }
 
         return [];

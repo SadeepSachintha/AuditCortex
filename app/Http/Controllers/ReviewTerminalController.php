@@ -166,11 +166,13 @@ class ReviewTerminalController extends Controller
             $diffContent .= $patch->unified_diff . "\n\n";
         }
 
-        $filename = "auditcortex_pr{$session->pullRequest->pr_number}_patch.diff";
+        $prNumber = (int) $session->pullRequest->pr_number;
+        $filename = "auditcortex_pr{$prNumber}_patch.diff";
 
         return response($diffContent, 200, [
             'Content-Type' => 'text/x-diff',
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -180,11 +182,13 @@ class ReviewTerminalController extends Controller
         $sarifData = $sarifService->export($session);
         $json = json_encode($sarifData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
-        $filename = "auditcortex_pr{$session->pullRequest_id}_sarif.json";
+        $prId = (int) $session->pull_request_id;
+        $filename = "auditcortex_pr{$prId}_sarif.json";
 
         return response($json, 200, [
             'Content-Type' => 'application/sarif+json',
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -225,9 +229,12 @@ class ReviewTerminalController extends Controller
     public function postInlineDiscussion(Request $request, int $findingId): JsonResponse
     {
         $finding = VulnerabilityFinding::with('reviewSession')->findOrFail($findingId);
-        $userMessage = $request->input('message', '');
+        $validated = $request->validate([
+            'message' => 'required|string|max:4000',
+        ]);
+        $userMessage = trim($validated['message']);
 
-        if (empty(trim($userMessage))) {
+        if ($userMessage === '') {
             return response()->json(['error' => 'Message cannot be empty.'], 422);
         }
 
