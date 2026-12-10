@@ -193,9 +193,13 @@ class ReviewGraphWorkflow:
                 "agent_name": "POLICY_ENFORCER",
                 "phase": "GOVERNANCE_GATE",
                 "step_index": len(all_logs) + 1,
-                "thought": f"Evaluated findings against enterprise security gate rules.",
+                "thought": "Evaluated findings against enterprise security gate rules.",
                 "action": "evaluate_organization_policy",
-                "observation": f"Policy Compliance: {policy_res['status']}. Violations: {len(policy_res['violations'])}. Enforcement: {policy_res['enforcement_action']}",
+                "observation": (
+                    f"Policy Compliance: {policy_res.get('policy_decision', 'EVALUATED')}. "
+                    f"Violations: {len(policy_res.get('violations', []))}. "
+                    f"Enforcement: {'ALLOW_MERGE' if policy_res.get('is_compliant', False) else 'MERGE_BLOCKED'}"
+                ),
                 "latency_ms": 10,
                 "timestamp": time.time()
             })
