@@ -21,6 +21,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY agent_engine ./agent_engine
 
+RUN adduser --disabled-password --gecos "" auditcortex \
+    && chown -R auditcortex:auditcortex /app
+
+USER auditcortex
+
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \

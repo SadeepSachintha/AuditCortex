@@ -211,8 +211,8 @@
                                 </td>
                                 <td>
                                     <div style="display: flex; align-items: center; gap: 0.5rem;">
-                                        @if($pr->author_avatar_url)
-                                            <img src="{{ $pr->author_avatar_url }}" style="width: 22px; height: 22px; border-radius: 50%;">
+                                        @if($pr->author_avatar_url && str_starts_with($pr->author_avatar_url, 'https://'))
+                                            <img src="{{ $pr->author_avatar_url }}" referrerpolicy="no-referrer" style="width: 22px; height: 22px; border-radius: 50%;">
                                         @endif
                                         <span>{{ $pr->author_username ?? 'contributor' }}</span>
                                     </div>

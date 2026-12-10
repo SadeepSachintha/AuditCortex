@@ -17,7 +17,11 @@ class SarifExporterService
 
         foreach ($findings as $finding) {
             $ruleId = $finding->cwe_id ?: $finding->vulnerability_type;
-            
+            $safeUri = $this->sanitizeArtifactUri((string) $finding->file_path);
+            $safeDescription = $this->redactSecrets((string) $finding->description);
+            $safeReasoning = $this->redactSecrets((string) $finding->critic_reasoning);
+            $safeSink = $this->redactSecrets((string) $finding->dangerous_sink);
+
             // Register rule definition if not yet registered
             if (!isset($ruleIdsSeen[$ruleId])) {
                 $ruleIdsSeen[$ruleId] = true;
@@ -28,7 +32,7 @@ class SarifExporterService
                         'text' => $finding->title,
                     ],
                     'fullDescription' => [
-                        'text' => $finding->description,
+                        'text' => $safeDescription,
                     ],
                     'helpUri' => $finding->cwe_id ? "https://cwe.mitre.org/data/definitions/" . preg_replace('/[^0-9]/', '', $finding->cwe_id) . ".html" : "https://auditcortex.dev",
                     'defaultConfiguration' => [
@@ -49,13 +53,13 @@ class SarifExporterService
                 'ruleId' => $ruleId,
                 'level' => $level,
                 'message' => [
-                    'text' => "{$finding->title}: {$finding->critic_reasoning}",
+                    'text' => "{$finding->title}: {$safeReasoning}",
                 ],
                 'locations' => [
                     [
                         'physicalLocation' => [
                             'artifactLocation' => [
-                                'uri' => $finding->file_path,
+                                'uri' => $safeUri,
                                 'uriBaseId' => '%SRCROOT%',
                             ],
                             'region' => [
@@ -67,7 +71,7 @@ class SarifExporterService
                 ],
                 'properties' => [
                     'criticVerdict' => $finding->critic_verdict,
-                    'dangerousSink' => $finding->dangerous_sink,
+                    'dangerousSink' => $safeSink,
                     'taintSource' => $finding->taint_source,
                 ],
             ];
@@ -82,7 +86,7 @@ class SarifExporterService
                         'fileChanges' => [
                             [
                                 'artifactLocation' => [
-                                    'uri' => $finding->file_path,
+                                    'uri' => $safeUri,
                                 ],
                                 'replacements' => [
                                     [
@@ -91,7 +95,7 @@ class SarifExporterService
                                             'endLine' => (int) $finding->line_end,
                                         ],
                                         'insertedContent' => [
-                                            'text' => $finding->patch->fixed_code,
+                                            'text' => $this->redactSecrets((string) $finding->patch->fixed_code),
                                         ],
                                     ],
                                 ],
@@ -121,5 +125,26 @@ class SarifExporterService
                 ],
             ],
         ];
+    }
+
+    protected function sanitizeArtifactUri(string $path): string
+    {
+        $normalized = str_replace('\\', '/', $path);
+        $normalized = ltrim($normalized, '/');
+        $segments = array_filter(explode('/', $normalized), fn (string $s) => $s !== '' && $s !== '.' && $s !== '..');
+        return implode('/', $segments) ?: 'unknown';
+    }
+
+    protected function redactSecrets(string $text): string
+    {
+        $patterns = [
+            '/AKIA[0-9A-Z]{16}/',
+            '/ghp_[0-9A-Za-z]{36}/',
+            '/github_pat_[0-9A-Za-z_]{20,}/',
+            '/glpat-[0-9A-Za-z_-]{20,}/',
+            '/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/',
+        ];
+
+        return (string) preg_replace($patterns, '[REDACTED_SECRET]', $text);
     }
 }

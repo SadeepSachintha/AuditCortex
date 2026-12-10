@@ -10,6 +10,59 @@ use Illuminate\Support\Facades\Log;
 class NotificationService
 {
     /**
+     * Validate webhook URL against SSRF and enforce channel host allowlists.
+     */
+    public function validateWebhookUrl(string $url, string $channel = 'slack'): bool
+    {
+        if (!filter_var($url, FILTER_VALIDATE_URL)) {
+            return false;
+        }
+
+        $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return false;
+        }
+
+        $scheme = strtolower($parts['scheme'] ?? '');
+        $host = strtolower($parts['host'] ?? '');
+        $port = $parts['port'] ?? null;
+
+        if ($scheme !== 'https' || $host === '') {
+            return false;
+        }
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return false;
+        }
+        if ($port !== null && (int) $port !== 443) {
+            return false;
+        }
+
+        $hostAllowed = false;
+        if ($channel === 'slack') {
+            $hostAllowed = in_array($host, ['hooks.slack.com', 'hooks.gov-slack.com'], true);
+        } elseif ($channel === 'teams') {
+            $hostAllowed = (bool) preg_match('/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:webhook\.office\.com|logic\.azure\.com)$/', $host);
+        }
+
+        if (!$hostAllowed) {
+            return false;
+        }
+
+        $resolvedIps = gethostbynamel($host);
+        if (!is_array($resolvedIps) || empty($resolvedIps)) {
+            return false;
+        }
+
+        foreach ($resolvedIps as $ip) {
+            if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Send Slack alert for high-risk / merge-blocked PRs.
      */
     public function sendSlackAlert(PullRequest $pr, ReviewSession $session, ?string $webhookUrl = null): array
@@ -62,8 +115,17 @@ class NotificationService
         ];
 
         if ($url) {
+            if (!$this->validateWebhookUrl($url, 'slack')) {
+                Log::warning('Blocked outbound Slack webhook URL failing SSRF validation.');
+                return [
+                    'status' => 'blocked',
+                    'error' => 'Webhook URL rejected by SSRF policy.',
+                    'payload' => $payload,
+                ];
+            }
+
             try {
-                $response = Http::timeout(5)->post($url, $payload);
+                $response = Http::withoutRedirecting()->timeout(5)->post($url, $payload);
                 return [
                     'status' => 'sent',
                     'http_code' => $response->status(),
@@ -125,8 +187,17 @@ class NotificationService
         ];
 
         if ($url) {
+            if (!$this->validateWebhookUrl($url, 'teams')) {
+                Log::warning('Blocked outbound Teams webhook URL failing SSRF validation.');
+                return [
+                    'status' => 'blocked',
+                    'error' => 'Webhook URL rejected by SSRF policy.',
+                    'payload' => $payload,
+                ];
+            }
+
             try {
-                $response = Http::timeout(5)->post($url, $payload);
+                $response = Http::withoutRedirecting()->timeout(5)->post($url, $payload);
                 return [
                     'status' => 'sent',
                     'http_code' => $response->status(),

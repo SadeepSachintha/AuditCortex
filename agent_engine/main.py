@@ -4,15 +4,27 @@ Orchestrates multi-pass static analysis, AST security vulnerability scanning,
 and semantic dependency validation using autonomous agent loops.
 """
 
+import hmac
+import logging
 import os
 from typing import Dict, Any, Optional
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, field_validator
 
 from agent_engine.graph.workflow import ReviewGraphWorkflow
 from agent_engine.llm.runner import LocalLLMRunner
 from agent_engine.sample_prs.fixtures import SAMPLE_PYTHON_PR, SAMPLE_NODE_PR, SAMPLE_PHP_PR
+from agent_engine.security import (
+    MAX_FILE_BYTES,
+    MAX_FILES_COUNT,
+    MAX_PAYLOAD_BYTES,
+    validate_repo_relative_path,
+    validate_unified_diff_paths,
+)
+
+logger = logging.getLogger("auditcortex.agent_engine")
 
 app = FastAPI(
     title="AuditCortex Agent Execution Engine",
@@ -20,13 +32,46 @@ app = FastAPI(
     version="1.0.0"
 )
 
+_allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_CORS_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-Agent-Engine-Token"],
 )
+
+
+@app.middleware("http")
+async def enforce_payload_size_limit(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_PAYLOAD_BYTES:
+                return JSONResponse(status_code=413, content={"detail": "Request payload too large."})
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+
+    body = await request.body()
+    if len(body) > MAX_PAYLOAD_BYTES:
+        return JSONResponse(status_code=413, content={"detail": "Request payload too large."})
+
+    return await call_next(request)
+
+
+def _verify_engine_token(request: Request) -> None:
+    expected_token = os.getenv("AGENT_ENGINE_API_TOKEN", "")
+    if not expected_token:
+        return
+    provided = request.headers.get("X-Agent-Engine-Token", "")
+    if not provided or not hmac.compare_digest(expected_token, provided):
+        raise HTTPException(status_code=401, detail="Unauthorized: invalid agent engine token.")
+
 
 llm_runner = LocalLLMRunner()
 workflow = ReviewGraphWorkflow(llm_runner=llm_runner)
@@ -38,6 +83,31 @@ class AnalyzeRequest(BaseModel):
     raw_diff: Optional[str] = Field(default=None, description="Unified git diff string if available")
     repo_name: Optional[str] = Field(default="unknown/repository")
     pr_number: Optional[int] = Field(default=1)
+
+    @field_validator("files")
+    @classmethod
+    def validate_files(cls, files: Dict[str, str]) -> Dict[str, str]:
+        if len(files) > MAX_FILES_COUNT:
+            raise ValueError(f"Maximum {MAX_FILES_COUNT} files per request exceeded.")
+        sanitized: Dict[str, str] = {}
+        total_bytes = 0
+        for raw_path, content in files.items():
+            safe_path = validate_repo_relative_path(raw_path)
+            size = len((content or "").encode("utf-8"))
+            if size > MAX_FILE_BYTES:
+                raise ValueError(f"File '{safe_path}' exceeds maximum size of {MAX_FILE_BYTES} bytes.")
+            total_bytes += size
+            if total_bytes > MAX_PAYLOAD_BYTES:
+                raise ValueError("Combined file payload exceeds maximum size.")
+            sanitized[safe_path] = content
+        return sanitized
+
+    @field_validator("raw_diff")
+    @classmethod
+    def validate_raw_diff(cls, raw_diff: Optional[str]) -> Optional[str]:
+        if raw_diff is not None:
+            validate_unified_diff_paths(raw_diff)
+        return raw_diff
 
 
 class SynthesizeRequest(BaseModel):
@@ -61,7 +131,8 @@ async def health_check():
 
 
 @app.post("/api/analyze")
-async def analyze_pull_request(payload: AnalyzeRequest):
+async def analyze_pull_request(payload: AnalyzeRequest, request: Request):
+    _verify_engine_token(request)
     try:
         result = await workflow.run(
             files=payload.files,
@@ -69,8 +140,11 @@ async def analyze_pull_request(payload: AnalyzeRequest):
             raw_diff=payload.raw_diff
         )
         return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Unhandled error in /api/analyze")
+        raise HTTPException(status_code=500, detail="Internal analysis engine error")
 
 
 @app.get("/api/sample-prs")
@@ -112,7 +186,8 @@ async def get_sample_prs():
 
 
 @app.post("/api/sample-prs/{sample_id}/analyze")
-async def analyze_sample(sample_id: str):
+async def analyze_sample(sample_id: str, request: Request):
+    _verify_engine_token(request)
     fixtures = {
         "python_cloud_service": SAMPLE_PYTHON_PR,
         "node_webhook_relay": SAMPLE_NODE_PR,

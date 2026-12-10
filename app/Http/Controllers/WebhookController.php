@@ -6,6 +6,7 @@ use App\Models\Repository;
 use App\Services\GitHubWebhookService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class WebhookController extends Controller
@@ -19,18 +20,47 @@ class WebhookController extends Controller
 
     public function handleGitHub(Request $request): JsonResponse
     {
-        $payload = $request->all();
+        $maxBytes = (int) config('services.github.max_webhook_bytes', 5242880);
+        if ((int) $request->header('Content-Length', 0) > $maxBytes) {
+            return response()->json(['error' => 'Webhook payload too large'], 413);
+        }
+
+        $rawBody = $request->getContent();
+        if (strlen($rawBody) > $maxBytes) {
+            return response()->json(['error' => 'Webhook payload too large'], 413);
+        }
+
+        $deliveryId = $request->header('X-GitHub-Delivery');
+        if (!is_string($deliveryId) || preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $deliveryId) !== 1) {
+            return response()->json(['error' => 'Missing or invalid X-GitHub-Delivery UUID'], 400);
+        }
+
         $signature = $request->header('X-Hub-Signature-256');
         $event = $request->header('X-GitHub-Event', 'pull_request');
+        $secret = config('services.github.webhook_secret');
 
-        // Look up repo secret if exists
-        $repoFullName = $payload['repository']['full_name'] ?? null;
-        $repo = $repoFullName ? Repository::where('repo_full_name', $repoFullName)->first() : null;
-        $secret = $repo?->webhook_secret ?: config('services.github.webhook_secret');
-
-        if (!$this->webhookService->verifyGitHubSignature($request->getContent(), $signature, $secret)) {
-            Log::warning("GitHub webhook signature verification failed for {$repoFullName}");
+        // Verify HMAC-SHA256 signature BEFORE parsing JSON payload or triggering agents
+        if (!$this->webhookService->verifyGitHubSignature($rawBody, $signature, $secret)) {
+            Log::warning('GitHub webhook signature verification failed.', ['delivery_id' => $deliveryId]);
             return response()->json(['error' => 'Invalid signature'], 401);
+        }
+
+        // Enforce replay protection via X-GitHub-Delivery UUID deduplication
+        $ttlSeconds = (int) config('services.github.delivery_ttl_seconds', 86400);
+        $cacheKey = 'webhook:github:delivery:' . strtolower($deliveryId);
+        if (!Cache::add($cacheKey, true, now()->addSeconds($ttlSeconds))) {
+            Log::warning('Duplicate GitHub webhook delivery rejected.', ['delivery_id' => $deliveryId]);
+            return response()->json(['error' => 'Duplicate webhook delivery detected'], 409);
+        }
+
+        try {
+            $payload = json_decode($rawBody, true, 64, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return response()->json(['error' => 'Invalid JSON payload'], 400);
+        }
+
+        if (!is_array($payload)) {
+            return response()->json(['error' => 'Invalid webhook payload structure'], 400);
         }
 
         if ($event === 'ping') {
@@ -38,7 +68,7 @@ class WebhookController extends Controller
         }
 
         if ($event === 'pull_request') {
-            $session = $this->webhookService->handlePullRequestEvent($payload);
+            $session = $this->webhookService->handlePullRequestEvent($payload, false);
             return response()->json([
                 'message' => 'Pull request webhook processed successfully.',
                 'review_session_id' => $session?->id,
@@ -46,22 +76,52 @@ class WebhookController extends Controller
             ]);
         }
 
-        return response()->json(['message' => "Event '{$event}' ignored."]);
+        return response()->json(['message' => 'Event ignored.']);
     }
 
     public function handleGitLab(Request $request, \App\Services\GitLabWebhookService $gitLabService): JsonResponse
     {
+        $maxBytes = (int) config('services.gitlab.max_webhook_bytes', 5242880);
+        if ((int) $request->header('Content-Length', 0) > $maxBytes) {
+            return response()->json(['error' => 'Webhook payload too large'], 413);
+        }
+
+        $rawBody = $request->getContent();
+        if (strlen($rawBody) > $maxBytes) {
+            return response()->json(['error' => 'Webhook payload too large'], 413);
+        }
+
         $token = $request->header('X-Gitlab-Token');
         $event = $request->header('X-Gitlab-Event', 'Merge Request Hook');
-        $payload = $request->all();
+        $secret = config('services.gitlab.webhook_secret');
 
-        $projectPath = $payload['project']['path_with_namespace'] ?? null;
-        $repo = $projectPath ? Repository::where('repo_full_name', $projectPath)->first() : null;
-        $secret = $repo?->webhook_secret ?: config('services.gitlab.webhook_secret');
-
+        // Verify token BEFORE parsing JSON payload
         if (!$gitLabService->verifyGitLabToken($token, $secret)) {
-            Log::warning("GitLab webhook token verification failed for {$projectPath}");
+            Log::warning('GitLab webhook token verification failed.');
             return response()->json(['error' => 'Invalid GitLab secret token'], 401);
+        }
+
+        $deliveryUuid = $request->header('X-Gitlab-Event-UUID');
+        if ($deliveryUuid !== null) {
+            if (!is_string($deliveryUuid) || preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $deliveryUuid) !== 1) {
+                return response()->json(['error' => 'Invalid X-Gitlab-Event-UUID'], 400);
+            }
+            $ttlSeconds = (int) config('services.gitlab.delivery_ttl_seconds', 86400);
+            $cacheKey = 'webhook:gitlab:delivery:' . strtolower($deliveryUuid);
+            if (!Cache::add($cacheKey, true, now()->addSeconds($ttlSeconds))) {
+                Log::warning('Duplicate GitLab webhook delivery rejected.', ['delivery_uuid' => $deliveryUuid]);
+                return response()->json(['error' => 'Duplicate webhook delivery detected'], 409);
+            }
+        }
+
+        try {
+            $payload = json_decode($rawBody, true, 64, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return response()->json(['error' => 'Invalid JSON payload'], 400);
+        }
+
+        if (!is_array($payload)) {
+            return response()->json(['error' => 'Invalid webhook payload structure'], 400);
         }
 
         if ($event === 'Merge Request Hook' || ($payload['object_kind'] ?? '') === 'merge_request') {
@@ -73,11 +133,15 @@ class WebhookController extends Controller
             ]);
         }
 
-        return response()->json(['message' => "GitLab event '{$event}' acknowledged."]);
+        return response()->json(['message' => 'GitLab event acknowledged.']);
     }
 
     public function simulate(Request $request): JsonResponse
     {
+        if (!config('services.auditcortex.allow_simulation', false)) {
+            return response()->json(['error' => 'Webhook simulation is disabled in this environment.'], 403);
+        }
+
         $fixtureType = $request->input('fixture', 'python_cloud_service');
 
         $fixtures = [
@@ -135,7 +199,7 @@ class WebhookController extends Controller
             '_custom_files' => $choice['files'],
         ];
 
-        $session = $this->webhookService->handlePullRequestEvent($simulatedPayload);
+        $session = $this->webhookService->handlePullRequestEvent($simulatedPayload, true);
 
         return response()->json([
             'message' => 'Simulated GitHub webhook dispatched and review session started.',

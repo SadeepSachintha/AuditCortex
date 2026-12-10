@@ -14,19 +14,19 @@
                 <div style="font-size: 2rem;">🔀</div>
                 <div>
                     <div style="display: flex; align-items: center; gap: 0.625rem; margin-bottom: 0.25rem;">
-                        <span style="font-weight: 700; font-size: 1.25rem;">{{ $pullRequest->title }}</span>
+                        <span style="font-weight: 700; font-size: 1.25rem;">@{{ pullRequest.title }}</span>
                         <span class="badge-pill badge-cyan" style="font-family: var(--font-mono);">
-                            #{{ $pullRequest->pr_number }}
+                            #@{{ pullRequest.pr_number }}
                         </span>
                         <span class="badge-pill badge-secondary" style="font-family: var(--font-mono); font-size: 0.75rem;">
-                            {{ $pullRequest->repository->repo_full_name }}
+                            @{{ pullRequest.repository?.repo_full_name }}
                         </span>
                     </div>
 
                     <div style="display: flex; align-items: center; gap: 1rem; font-size: 0.8125rem; color: var(--text-muted); flex-wrap: wrap;">
-                        <span>Branch: <code style="color: var(--cyan-glow);">{{ $pullRequest->head_branch }}</code> &rarr; <code style="color: white;">{{ $pullRequest->base_branch }}</code></span>
-                        <span>Author: <strong>{{ $pullRequest->author_username ?? 'developer' }}</strong></span>
-                        <span>Commit: <code style="color: var(--text-dim);">{{ substr($pullRequest->head_sha, 0, 8) }}</code></span>
+                        <span>Branch: <code style="color: var(--cyan-glow);">@{{ pullRequest.head_branch }}</code> &rarr; <code style="color: white;">@{{ pullRequest.base_branch }}</code></span>
+                        <span>Author: <strong>@{{ pullRequest.author_username || 'developer' }}</strong></span>
+                        <span>Commit: <code style="color: var(--text-dim);">@{{ (pullRequest.head_sha || '').slice(0, 8) }}</code></span>
                     </div>
                 </div>
             </div>
@@ -123,7 +123,7 @@
             </div>
         </div>
         <div style="display: flex; gap: 0.5rem;">
-            <a :href="remediationBranch.github_pr_url || '#'" target="_blank" class="btn btn-primary" style="font-size: 0.75rem; padding: 0.35rem 0.75rem;">
+            <a :href="safeExternalUrl(remediationBranch.pr_url || remediationBranch.github_pr_url)" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="font-size: 0.75rem; padding: 0.35rem 0.75rem;">
                 View Companion PR &rarr;
             </a>
         </div>
@@ -978,10 +978,10 @@ def get_user_profile(cursor, username: str):
 
 def export_audit_log(filename: str):
     # Canonicalized path verification prevents Path Traversal (CWE-22)
-    base_dir = "/var/log/audits"
+    base_dir = os.path.realpath("/var/log/audits")
     safe_filename = os.path.basename(filename)
-    export_path = os.path.abspath(os.path.join(base_dir, safe_filename))
-    if not export_path.startswith(base_dir):
+    export_path = os.path.realpath(os.path.join(base_dir, safe_filename))
+    if os.path.commonpath([base_dir, export_path]) != base_dir:
         raise PermissionError("Directory traversal detected")
     with open(export_path, "r") as f:
         return f.read()
@@ -1118,6 +1118,19 @@ module.exports = { forwardWebhook, fetchUserTransactions, archiveTenantData };
         function formatTime(timestamp) {
             if (!timestamp) return 'Just now';
             return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+
+        function safeExternalUrl(url) {
+            if (!url || typeof url !== 'string') return '#';
+            try {
+                const parsed = new URL(url, window.location.origin);
+                if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                    return parsed.href;
+                }
+            } catch (e) {
+                return '#';
+            }
+            return '#';
         }
 
         async function reRunAudit() {
@@ -1304,6 +1317,7 @@ module.exports = { forwardWebhook, fetchUserTransactions, archiveTenantData };
             getCurrentFilePatch,
             getAgentLatency,
             formatTime,
+            safeExternalUrl,
             reRunAudit,
             syncCheckRun,
             createAutoFixBranch,
