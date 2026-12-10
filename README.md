@@ -81,12 +81,15 @@ graph TD
 
 ---
 
-## 🔒 Zero Code-Leak Risk Guarantee
+## 🔒 Zero Code-Leak Risk Guarantee & Security Hardening
 
-AuditCortex runs **100% locally on localhost**:
-- **Local LLM Runner**: Compatible with **Ollama** (`http://localhost:11434`) and **vLLM** (`http://localhost:8001/v1`) running **Qwen2.5-Coder** or **DeepSeek-Coder**.
-- **No Third-Party Telemetry**: Zero source code or proprietary IP is transmitted to external cloud APIs or public model providers.
-- **Local Fallback**: Includes a high-performance local deterministic neural-symbolic engine ensuring full offline testability and resilience.
+AuditCortex runs **100% locally on loopback / private internal networks** with defense-in-depth hardening across ingestion, analysis, and UI layers:
+- **Local LLM Runner**: Connects strictly to **Ollama** (`http://127.0.0.1:11434`) or **vLLM** (`http://127.0.0.1:8001/v1`) running **Qwen2.5-Coder** or **DeepSeek-Coder**. Wildcard `0.0.0.0` and external hosts are rejected unless explicitly allowlisted via `ALLOWED_INTERNAL_LLM_HOSTS` (with optional `OLLAMA_API_KEY` / `VLLM_API_KEY` Bearer auth and `follow_redirects=False`).
+- **Fail-Closed Webhook Verification**: `/api/webhooks/github` and `/api/webhooks/gitlab` enforce payload size limits (`5 MiB` -> `413`), strict `X-GitHub-Delivery` / `X-Gitlab-Event-UUID` UUID replay deduplication (`409`), and constant-time HMAC-SHA256 (`X-Hub-Signature-256`) / token verification **before** JSON parsing or agent dispatch. Unset secrets fail closed (`401`).
+- **Subprocess & Path Containment**: All repository, diff, and fallback Python invocations use argument arrays (`shell=False`), `--` flag separation, symlink rejection, and `realpath` / `commonpath` containment to block `../` traversal, symlink escapes, and CLI flag injection.
+- **Prompt Injection & SARIF Gate Protection**: Untrusted code snippets are sanitized and fenced in randomized-nonce `<untrusted_code_data>` blocks; runtime environment secrets are redacted from LLM responses, inline comments, and SARIF outputs; deterministic `CRITICAL` AST/manifest findings cannot be suppressed by untrusted LLM output.
+- **UI & Outbound Alert Hardening**: Vue 3 Review Terminal eliminates in-DOM template injection (CSTI), hides `webhook_secret`/`access_token` from JSON serialization, validates external link/avatar URI schemes, sets security response headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`), and enforces HTTPS + Slack/Teams host/IP allowlists to prevent SSRF.
+- **Local Fallback**: Includes a deterministic local neural-symbolic engine ensuring full offline testability with zero third-party telemetry.
 
 ---
 
@@ -109,14 +112,14 @@ AuditCortex runs **100% locally on localhost**:
 - Node.js & npm
 
 ### 2. One-Click Launcher (Windows)
-Double-click [`start.bat`](file:///d:/xampp/htdocs/AuditCortex/start.bat) (or run `start.bat` / `run.bat` in terminal). This automatically:
+Double-click [`start.bat`](start.bat) (or run `start.bat` / `run.bat` in terminal). This automatically:
 1. Verifies PHP and Python runtimes.
 2. Initializes and seeds the SQLite database with real-world sample PR fixtures.
 3. Launches the **FastAPI Agent Execution Engine** on `http://127.0.0.1:8080`.
 4. Launches the **Laravel Orchestrator & Review Terminal** on `http://127.0.0.1:8000`.
 5. Opens the Review Terminal in your default web browser!
 
-To gracefully stop both services, double-click [`stop.bat`](file:///d:/xampp/htdocs/AuditCortex/stop.bat).
+To gracefully stop both services, double-click [`stop.bat`](stop.bat).
 
 ### 3. Manual Startup Alternative
 If running manually across separate terminal windows:
@@ -138,8 +141,8 @@ This pre-loads 3 real-world pull requests:
 2. **Node.js Webhook Relay**: CWE-918 SSRF, CWE-78 exec RCE, and toxic `flatmap-stream` & `crossenv`.
 3. **PHP Laravel Reports**: CWE-89 Raw Query SQLi, CWE-78 shell_exec, and CWE-502 Object Injection.
 
-### 5. Webhook Simulator
-To simulate an incoming GitHub Pull Request webhook event:
+### 5. Webhook Simulator (Local Development Only)
+To simulate an incoming GitHub Pull Request webhook event in local development (automatically disabled in `production` unless `AUDITCORTEX_ALLOW_SIMULATION=true`):
 ```bash
 curl -X POST http://127.0.0.1:8000/api/webhooks/simulate \
   -H "Content-Type: application/json" \
@@ -186,20 +189,44 @@ php artisan auditcortex:scan app/api/endpoints.py --output=security_fixes.patch
 
 ## 🐳 Self-Hosted Deployment (Docker Compose)
 
-Deploy the entire AuditCortex stack locally with **zero external cloud dependencies**:
+Deploy the entire AuditCortex stack locally with **zero external cloud dependencies**. Internal services (`agent-core`, `redis`, `ollama`) bind strictly to `127.0.0.1` on the host, and `agent-core` runs as a non-root `auditcortex` user.
 
 ```bash
-# Start all containers: Laravel Web, Background Queue Worker, FastAPI Agent Core, Redis, and Ollama
+# 1. Export required webhook & inter-service secrets
+export GITHUB_WEBHOOK_SECRET="$(openssl rand -hex 32)"
+export GITLAB_WEBHOOK_SECRET="$(openssl rand -hex 32)"
+export AGENT_ENGINE_API_TOKEN="$(openssl rand -hex 32)"
+
+# 2. Start all containers: Laravel Web, Background Queue Worker, FastAPI Agent Core, Redis, and Ollama
 docker compose up -d
 
-# Pull the local Qwen2.5-Coder model into Ollama
+# 3. Pull the local Qwen2.5-Coder model into Ollama
 docker exec -it auditcortex-ollama ollama pull qwen2.5-coder:7b
 ```
 
-Access services:
+Access services (loopback-bound internal services):
 - **Review Terminal UI**: `http://localhost:8000`
-- **FastAPI Agent Engine**: `http://localhost:8080/api/health`
-- **Ollama Runner**: `http://localhost:11434`
+- **FastAPI Agent Engine**: `http://127.0.0.1:8080/api/health`
+- **Ollama Runner**: `http://127.0.0.1:11434`
+
+---
+
+## 🧪 Security & Verification Checks
+
+```bash
+# Python security hardening tests (HMAC, replay, path traversal, git --, LLM binding, prompt injection)
+python -m pytest agent_engine/tests/test_security_hardening.py -v
+
+# Python multi-agent pipeline self-check
+python -m agent_engine.test_pipeline
+
+# Laravel webhook, credential-hiding, and SSRF feature tests
+php artisan test --filter=WebhookSecurityTest
+
+# Dependency security audits
+pip-audit -r agent_engine/requirements.txt
+npm audit --omit=dev
+```
 
 ---
 

@@ -67,52 +67,56 @@ graph TD
 ### 3.1 Backend Orchestration (Laravel 12)
 | File | Responsibility |
 | :--- | :--- |
-| [`app/Http/Controllers/ReviewTerminalController.php`](file:///d:/xampp/htdocs/AuditCortex/app/Http/Controllers/ReviewTerminalController.php) | Review terminal views, check run syncing, auto-fix branch generation, and inline AI discussion. |
-| [`app/Http/Controllers/WebhookController.php`](file:///d:/xampp/htdocs/AuditCortex/app/Http/Controllers/WebhookController.php) | GitHub and GitLab webhook signature validation, parsing, and payload routing. |
-| [`app/Http/Controllers/PolicyController.php`](file:///d:/xampp/htdocs/AuditCortex/app/Http/Controllers/PolicyController.php) | Manages `.auditcortex.yml` organization policy settings, YAML export, and Slack/Teams test alerts. |
-| [`app/Http/Controllers/AgentEngineController.php`](file:///d:/xampp/htdocs/AuditCortex/app/Http/Controllers/AgentEngineController.php) | Engine health probes and 1-click test PR seeding. |
-| [`app/Services/GitHubWebhookService.php`](file:///d:/xampp/htdocs/AuditCortex/app/Services/GitHubWebhookService.php) | GitHub webhook signature verification, Checks API integration, and branch creation. |
-| [`app/Services/GitLabWebhookService.php`](file:///d:/xampp/htdocs/AuditCortex/app/Services/GitLabWebhookService.php) | GitLab merge request webhook token validation and automated MR screening. |
-| [`app/Services/SarifExporterService.php`](file:///d:/xampp/htdocs/AuditCortex/app/Services/SarifExporterService.php) | Converts vulnerability findings to OASIS SARIF 2.1.0 JSON format. |
-| [`app/Services/NotificationService.php`](file:///d:/xampp/htdocs/AuditCortex/app/Services/NotificationService.php) | Formats and dispatches incident webhooks to Slack attachments and MS Teams cards. |
-| [`app/Services/AgentEngineClient.php`](file:///d:/xampp/htdocs/AuditCortex/app/Services/AgentEngineClient.php) | HTTP client interfacing with Python FastAPI agent core with local fallback. |
-| [`app/Jobs/AnalyzePullRequestJob.php`](file:///d:/xampp/htdocs/AuditCortex/app/Jobs/AnalyzePullRequestJob.php) | Background worker orchestrating analysis dispatch, metrics calculation, and database persistence. |
-| [`app/Console/Commands/ScanRepositoryCommand.php`](file:///d:/xampp/htdocs/AuditCortex/app/Console/Commands/ScanRepositoryCommand.php) | Standalone CLI scanner for local workspaces or CI/CD pipelines. |
+| [`app/Http/Controllers/ReviewTerminalController.php`](app/Http/Controllers/ReviewTerminalController.php) | Review terminal views, check run syncing, auto-fix branch generation, validated SARIF/patch downloads, and inline AI discussion. |
+| [`app/Http/Controllers/WebhookController.php`](app/Http/Controllers/WebhookController.php) | Fail-closed GitHub/GitLab webhook signature & token verification (pre-JSON parse), 5 MiB payload limits, UUID replay deduplication, and payload routing. |
+| [`app/Http/Controllers/PolicyController.php`](app/Http/Controllers/PolicyController.php) | Manages `.auditcortex.yml` organization policy settings, escaped YAML export, and SSRF-validated Slack/Teams test alerts. |
+| [`app/Http/Controllers/AgentEngineController.php`](app/Http/Controllers/AgentEngineController.php) | Engine health probes and 1-click test PR seeding. |
+| [`app/Http/Middleware/SecurityHeadersMiddleware.php`](app/Http/Middleware/SecurityHeadersMiddleware.php) | Enforces `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`. |
+| [`app/Services/GitHubWebhookService.php`](app/Services/GitHubWebhookService.php) | Fail-closed HMAC-SHA256 verification, repo/ref/path validation, Checks API integration, and branch creation. |
+| [`app/Services/GitLabWebhookService.php`](app/Services/GitLabWebhookService.php) | Fail-closed GitLab webhook token validation, path/ref validation, and automated MR screening. |
+| [`app/Services/SarifExporterService.php`](app/Services/SarifExporterService.php) | Converts vulnerability findings to OASIS SARIF 2.1.0 JSON with URI normalization and secret redaction. |
+| [`app/Services/NotificationService.php`](app/Services/NotificationService.php) | Formats and dispatches incident webhooks to Slack and MS Teams with strict HTTPS/host/IP SSRF validation and redirects disabled. |
+| [`app/Services/AgentEngineClient.php`](app/Services/AgentEngineClient.php) | Authenticated HTTP client (`X-Agent-Engine-Token`) interfacing with Python FastAPI agent core with shell-free array-arg CLI fallback. |
+| [`app/Jobs/AnalyzePullRequestJob.php`](app/Jobs/AnalyzePullRequestJob.php) | Background worker orchestrating analysis dispatch, metrics calculation, and database persistence. |
+| [`app/Console/Commands/ScanRepositoryCommand.php`](app/Console/Commands/ScanRepositoryCommand.php) | Standalone CLI scanner with symlink skipping and `realpath` repository containment. |
 
 ### 3.2 Data Models & Migrations
 | Model / Migration | Purpose |
 | :--- | :--- |
-| [`app/Models/Repository.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/Repository.php) | Connected repositories, access tokens, and `.auditcortex.yml` JSON policy configurations. |
-| [`app/Models/PullRequest.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/PullRequest.php) | PR/MR records, branches, commit SHAs, and raw diffs. |
-| [`app/Models/ReviewSession.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/ReviewSession.php) | Review session run history, security health scores (0-100), call graph, and policy evaluation metadata. |
-| [`app/Models/VulnerabilityFinding.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/VulnerabilityFinding.php) | CWE vulnerabilities, AST nodes, dangerous sinks, taint sources, and PoC verifications. |
-| [`app/Models/PatchDiff.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/PatchDiff.php) | Tree-sitter verified Git unified diffs (`--- a/... +++ b/...`). |
-| [`app/Models/CheckRun.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/CheckRun.php) | GitHub Checks API runs, merge gate conclusions (`success`, `failure`), and summaries. |
-| [`app/Models/RemediationBranch.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/RemediationBranch.php) | Tracks 1-click generated remediation branches and companion PR links. |
-| [`app/Models/InlineDiscussion.php`](file:///d:/xampp/htdocs/AuditCortex/app/Models/InlineDiscussion.php) | Interactive line-by-line discussions between developers and the Security Critic AI. |
+| [`app/Models/Repository.php`](app/Models/Repository.php) | Connected repositories, `$hidden` credentials (`webhook_secret`, `access_token`), and `.auditcortex.yml` JSON policy configurations. |
+| [`app/Models/PullRequest.php`](app/Models/PullRequest.php) | PR/MR records, branches, commit SHAs, and raw diffs. |
+| [`app/Models/ReviewSession.php`](app/Models/ReviewSession.php) | Review session run history, security health scores (0-100), call graph, and policy evaluation metadata. |
+| [`app/Models/VulnerabilityFinding.php`](app/Models/VulnerabilityFinding.php) | CWE vulnerabilities, AST nodes, dangerous sinks, taint sources, and PoC verifications. |
+| [`app/Models/PatchDiff.php`](app/Models/PatchDiff.php) | Tree-sitter verified Git unified diffs (`--- a/... +++ b/...`). |
+| [`app/Models/CheckRun.php`](app/Models/CheckRun.php) | GitHub Checks API runs, merge gate conclusions (`success`, `failure`), and summaries. |
+| [`app/Models/RemediationBranch.php`](app/Models/RemediationBranch.php) | Tracks 1-click generated remediation branches and companion PR links. |
+| [`app/Models/InlineDiscussion.php`](app/Models/InlineDiscussion.php) | Interactive line-by-line discussions between developers and the Security Critic AI. |
 
 ### 3.3 Autonomous Agent Engine (Python FastAPI)
 | File | Responsibility |
 | :--- | :--- |
-| [`agent_engine/main.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/main.py) | FastAPI application entry point, health checks, and analysis endpoints. |
-| [`agent_engine/graph/workflow.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/graph/workflow.py) | Coordinates all 6 execution passes into an asynchronous state graph. |
-| [`agent_engine/parsers/call_graph_engine.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/parsers/call_graph_engine.py) | **Pass 0:** Cross-file symbol extraction & interprocedural taint propagation. |
-| [`agent_engine/agents/ast_linter.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/agents/ast_linter.py) | **Pass 1:** Tree-sitter multi-language syntax tree parser querying for execution sinks. |
-| [`agent_engine/agents/security_critic.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/agents/security_critic.py) | **Pass 2:** Taint path validation, privilege boundary analysis, and false-positive filtering. |
-| [`agent_engine/agents/fix_synthesizer.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/agents/fix_synthesizer.py) | **Pass 3:** AST-verified unified diff patch generation with self-healing syntax loop. |
-| [`agent_engine/agents/debate_protocol.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/agents/debate_protocol.py) | **Pass 3.5:** Multi-turn Red-Team bypass challenge vs. Blue-Team patch hardening. |
-| [`agent_engine/agents/poc_verifier.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/agents/poc_verifier.py) | **Pass 3.6:** Dynamic exploit payload synthesis testing original vs. remediated code. |
-| [`agent_engine/parsers/policy_engine.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/parsers/policy_engine.py) | **Pass 5:** Evaluates findings against enterprise policy rules and score thresholds. |
-| [`agent_engine/parsers/tree_sitter_engine.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/parsers/tree_sitter_engine.py) | Language-specific Tree-sitter grammar wrappers and AST node matchers. |
-| [`agent_engine/parsers/manifest_analyzer.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/parsers/manifest_analyzer.py) | Semantic dependency validation (`package.json`, `requirements.txt`, `composer.json`). |
-| [`agent_engine/llm/runner.py`](file:///d:/xampp/htdocs/AuditCortex/agent_engine/llm/runner.py) | Local model orchestrator connecting to Ollama, vLLM, or deterministic local logic. |
+| [`agent_engine/main.py`](agent_engine/main.py) | FastAPI application entry point with restricted CORS, 413 payload limits, optional `X-Agent-Engine-Token` auth, and Pydantic path/diff validation. |
+| [`agent_engine/security.py`](agent_engine/security.py) | Centralized security controls: fail-closed `hmac.compare_digest` verification, `DeliveryReplayGuard`, `os.path.realpath` containment, `run_git_command` (`shell=False`, `--`), prompt-injection fencing, and secret redaction. |
+| [`agent_engine/graph/workflow.py`](agent_engine/graph/workflow.py) | Coordinates all 6 execution passes with file/diff containment validation and secret redaction on inline comments. |
+| [`agent_engine/parsers/call_graph_engine.py`](agent_engine/parsers/call_graph_engine.py) | **Pass 0:** Cross-file symbol extraction & interprocedural taint propagation. |
+| [`agent_engine/agents/ast_linter.py`](agent_engine/agents/ast_linter.py) | **Pass 1:** Tree-sitter multi-language syntax tree parser querying for execution sinks. |
+| [`agent_engine/agents/security_critic.py`](agent_engine/agents/security_critic.py) | **Pass 2:** Taint path validation with prompt-injection fencing, secret redaction, and deterministic CRITICAL severity gate protection. |
+| [`agent_engine/agents/fix_synthesizer.py`](agent_engine/agents/fix_synthesizer.py) | **Pass 3:** AST-verified unified diff patch generation with validated relative paths and hardened `shell=False` / `realpath` templates. |
+| [`agent_engine/agents/debate_protocol.py`](agent_engine/agents/debate_protocol.py) | **Pass 3.5:** Multi-turn Red-Team bypass challenge vs. Blue-Team patch hardening. |
+| [`agent_engine/agents/poc_verifier.py`](agent_engine/agents/poc_verifier.py) | **Pass 3.6:** Dynamic exploit payload synthesis testing original vs. remediated code. |
+| [`agent_engine/parsers/policy_engine.py`](agent_engine/parsers/policy_engine.py) | **Pass 5:** Evaluates findings against enterprise policy rules and score thresholds. |
+| [`agent_engine/parsers/tree_sitter_engine.py`](agent_engine/parsers/tree_sitter_engine.py) | Language-specific Tree-sitter grammar wrappers and AST node matchers. |
+| [`agent_engine/parsers/manifest_analyzer.py`](agent_engine/parsers/manifest_analyzer.py) | Semantic dependency validation (`package.json`, `requirements.txt`, `composer.json`). |
+| [`agent_engine/llm/runner.py`](agent_engine/llm/runner.py) | Local model orchestrator enforcing loopback/allowlisted internal hosts, optional Bearer auth, `follow_redirects=False`, and response secret redaction. |
+| [`agent_engine/tests/test_security_hardening.py`](agent_engine/tests/test_security_hardening.py) | Automated pytest suite verifying webhook HMAC, replay guard, path/symlink containment, `git --`, LLM binding, prompt injection, and FastAPI controls. |
 
-### 3.4 User Interface
+### 3.4 User Interface & Security Tests
 | File | Responsibility |
 | :--- | :--- |
-| [`resources/views/review_terminal/show.blade.php`](file:///d:/xampp/htdocs/AuditCortex/resources/views/review_terminal/show.blade.php) | Tabbed review interface with split diff viewer, interactive AI chat, debate transcripts, and policy editor. |
-| [`resources/views/review_terminal/index.blade.php`](file:///d:/xampp/htdocs/AuditCortex/resources/views/review_terminal/index.blade.php) | Dashboard showing fleet security scores, monitored repos, merge gates, and demo audit triggers. |
-| [`public/css/auditcortex.css`](file:///d:/xampp/htdocs/AuditCortex/public/css/auditcortex.css) | Cyber-defense glassmorphic CSS design system with curated HSL color tokens. |
+| [`resources/views/review_terminal/show.blade.php`](resources/views/review_terminal/show.blade.php) | Tabbed Vue 3 review interface with CSTI-safe bindings, split diff viewer, validated external URLs, interactive AI chat, and policy editor. |
+| [`resources/views/review_terminal/index.blade.php`](resources/views/review_terminal/index.blade.php) | Dashboard showing fleet security scores, monitored repos, merge gates, HTTPS-validated avatars, and demo audit triggers. |
+| [`public/css/auditcortex.css`](public/css/auditcortex.css) | Cyber-defense glassmorphic CSS design system with curated HSL color tokens. |
+| [`tests/Feature/WebhookSecurityTest.php`](tests/Feature/WebhookSecurityTest.php) | Laravel PHPUnit suite covering fail-closed webhooks, replay 409, payload 413, `$hidden` credentials, and SSRF blocking. |
 
 ---
 
@@ -220,9 +224,9 @@ graph TD
 ### Webhooks
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/webhooks/github` | Ingests GitHub App `pull_request` webhook events (HMAC verified). |
-| `POST` | `/api/webhooks/gitlab` | Ingests GitLab `Merge Request Hook` events (`X-Gitlab-Token` verified). |
-| `POST` | `/api/webhooks/simulate` | Simulates test pull request webhooks for instant demonstration. |
+| `POST` | `/api/webhooks/github` | Ingests GitHub App `pull_request` / `ping` events. Enforces 5 MiB limit (`413`), `X-GitHub-Delivery` UUID (`400`), fail-closed `X-Hub-Signature-256` HMAC (`401`), and replay deduplication (`409`) before JSON parsing. |
+| `POST` | `/api/webhooks/gitlab` | Ingests GitLab `Merge Request Hook` events. Enforces 5 MiB limit (`413`), fail-closed `X-Gitlab-Token` (`401`), and optional `X-Gitlab-Event-UUID` replay deduplication (`409`). |
+| `POST` | `/api/webhooks/simulate` | Simulates test pull request webhooks in local development (`403` when `AUDITCORTEX_ALLOW_SIMULATION=false` / production). |
 
 ### Review Terminal & Actions
 | Method | Path | Description |
@@ -258,22 +262,37 @@ Double-click `start.bat`. This automatically:
 To gracefully terminate all background processes: double-click `stop.bat`.
 
 ### 7.2 Production Deployment (Docker Compose)
-AuditCortex includes a complete self-hosted container topology:
+AuditCortex includes a hardened self-hosted container topology binding `agent-core`, `redis`, and `ollama` strictly to `127.0.0.1` on the host:
+
+| Environment Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `GITHUB_WEBHOOK_SECRET` | *(required)* | HMAC-SHA256 shared secret for `/api/webhooks/github` (fails closed if unset). |
+| `GITLAB_WEBHOOK_SECRET` | *(required for GitLab)* | Secret token for `/api/webhooks/gitlab` (fails closed if unset). |
+| `AGENT_ENGINE_API_TOKEN` | *(recommended)* | Shared `X-Agent-Engine-Token` authenticating Laravel -> FastAPI requests. |
+| `AUDITCORTEX_ALLOW_SIMULATION` | `false` (prod) | Disables `/api/webhooks/simulate` in production environments. |
+| `ALLOWED_INTERNAL_LLM_HOSTS` | `ollama,vllm` | Explicit allowlist for non-loopback internal LLM service hostnames. |
+| `ALLOWED_CORS_ORIGINS` | `http://127.0.0.1:8000,http://localhost:8000` | Permitted origins for FastAPI CORS middleware (`allow_credentials=false`). |
+| `OLLAMA_API_KEY` / `VLLM_API_KEY` | *(optional)* | Bearer token sent to authenticated internal LLM endpoints (`REQUIRE_INTERNAL_LLM_AUTH=true`). |
 
 ```bash
-# 1. Start all containers
+# 1. Export required secrets
+export GITHUB_WEBHOOK_SECRET="$(openssl rand -hex 32)"
+export GITLAB_WEBHOOK_SECRET="$(openssl rand -hex 32)"
+export AGENT_ENGINE_API_TOKEN="$(openssl rand -hex 32)"
+
+# 2. Start all containers
 docker compose up -d
 
-# 2. Download local Qwen2.5-Coder model
+# 3. Download local Qwen2.5-Coder model
 docker exec -it auditcortex-ollama ollama pull qwen2.5-coder:7b
 
-# 3. Check health status
-curl http://localhost:8080/api/health
-curl http://localhost:8000/api/engine/status
+# 4. Check health status
+curl http://127.0.0.1:8080/api/health
+curl http://127.0.0.1:8000/api/engine/status
 ```
 
 ### 7.3 CI/CD Pipeline Scanning
-Add AuditCortex to GitHub Actions by placing [`.github/workflows/auditcortex.yml`](file:///d:/xampp/htdocs/AuditCortex/.github/workflows/auditcortex.yml) into any repository.
+Add AuditCortex to GitHub Actions by placing `.github/workflows/auditcortex.yml` into any repository.
 
 ---
 
@@ -281,24 +300,28 @@ Add AuditCortex to GitHub Actions by placing [`.github/workflows/auditcortex.yml
 
 | Symptom | Cause | Resolution |
 | :--- | :--- | :--- |
-| `FastAPI endpoint unreachable on port 8080` | Uvicorn service not running or port conflict. | Run `netstat -ano \| findstr :8080` and ensure `python -m uvicorn agent_engine.main:app --port 8080` is active. |
+| `FastAPI endpoint unreachable on port 8080` | Uvicorn service not running or port conflict. | Ensure `python -m uvicorn agent_engine.main:app --host 127.0.0.1 --port 8080` is active. |
 | `Merge Gate shows MERGE BLOCKED` | Health score `< 80` or Critical count `> 0`. | Review findings in diff viewer and apply AST fixes, or adjust policy thresholds in Tab 6. |
-| `GitLab Webhook returns 401` | Secret token mismatch. | Verify `X-Gitlab-Token` header matches the repository secret in `repositories.webhook_secret`. |
+| `GitHub / GitLab Webhook returns 401` | Secret unset (fail-closed) or invalid signature/token. | Set `GITHUB_WEBHOOK_SECRET` / `GITLAB_WEBHOOK_SECRET` in `.env` and match the provider's webhook secret. |
+| `Webhook returns 409 Duplicate delivery` | Same `X-GitHub-Delivery` or `X-Gitlab-Event-UUID` replayed within TTL. | Expected replay protection; redeliver with a new delivery UUID from GitHub/GitLab. |
+| `Webhook returns 413 Payload too large` | Payload exceeds `GITHUB_WEBHOOK_MAX_BYTES` (default 5 MiB). | Raise `GITHUB_WEBHOOK_MAX_BYTES` if legitimately needed for large PR payloads. |
+| `Test alert returns 422 SSRF policy` | Webhook URL is not HTTPS or not on Slack/Teams allowlist. | Use an official `https://hooks.slack.com/...`, `https://*.webhook.office.com/...`, or `https://*.logic.azure.com/...` URL. |
 | `Blade ParseError on <?php` | Raw PHP tag inside JS string template in Blade. | Use escaped hex byte sequence `"<\x3fphp..."` inside JavaScript template literals. |
 
 ---
 
 ## 9. Verification & Acceptance Sign-Off
 
-The platform has undergone full end-to-end automated browser subagent validation:
+The platform has undergone end-to-end validation and an AppSec hardening pass:
 - **Verified Flow 1**: Multi-pass AST analysis across Python, Node.js, and PHP pull requests.
 - **Verified Flow 2**: GitHub Checks API merge protection gate blocking and unblocking.
 - **Verified Flow 3**: 1-click Auto-Fix remediation branch generation (`auditcortex/fix-pr-42-security-patches`).
 - **Verified Flow 4**: Interactive in-diff Security Critic AI discussions with live adversarial reasoning.
 - **Verified Flow 5**: Adversarial Red-Team debate transcript visualization and Dynamic PoC exploit testing.
 - **Verified Flow 6**: Cross-file interprocedural taint flow mapping and `.auditcortex.yml` policy enforcement.
-- **Verified Flow 7**: Slack and Microsoft Teams webhook incident alert dispatches.
-- **Verified Flow 8**: Standalone CLI scanner (`php artisan auditcortex:scan`) verifying gate pass/fail exit codes.
-- **Verified Flow 9**: Standard OASIS SARIF 2.1.0 file generation.
+- **Verified Flow 7**: Slack and Microsoft Teams webhook incident alert dispatches (with SSRF allowlist protection).
+- **Verified Flow 8**: Standalone CLI scanner (`php artisan auditcortex:scan`) with symlink/realpath containment and gate exit codes.
+- **Verified Flow 9**: Standard OASIS SARIF 2.1.0 export with URI normalization and secret redaction.
+- **Verified Security Hardening**: Automated Python security suite (`agent_engine/tests/test_security_hardening.py`), Laravel feature suite (`tests/Feature/WebhookSecurityTest.php`), `pip-audit -r agent_engine/requirements.txt` (0 vulnerabilities), and `npm audit --omit=dev` (0 vulnerabilities).
 
 **AuditCortex is ready for production handover and immediate team adoption.**
