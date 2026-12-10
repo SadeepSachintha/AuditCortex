@@ -242,6 +242,7 @@ class TreeSitterEngine:
                     # 2. Command Injection: os.system, subprocess.Popen(..., shell=True)
                     if func_text in ("os.system", "os.popen", "subprocess.call", "subprocess.run", "subprocess.Popen"):
                         is_shell_true = False
+                        is_shell_false = False
                         has_dynamic_command = False
                         first_arg = args[0] if args else None
 
@@ -249,11 +250,13 @@ class TreeSitterEngine:
                             has_dynamic_command = True
 
                         for arg in args:
-                            arg_text = self._get_node_text(arg, code)
+                            arg_text = self._get_node_text(arg, code).replace(" ", "")
                             if "shell=True" in arg_text or func_text in ("os.system", "os.popen"):
                                 is_shell_true = True
+                            if "shell=False" in arg_text:
+                                is_shell_false = True
 
-                        if is_shell_true or has_dynamic_command:
+                        if is_shell_true or (has_dynamic_command and not is_shell_false):
                             line = node.start_point[0] + 1
                             findings.append({
                                 "file_path": filepath,
