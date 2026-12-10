@@ -1,6 +1,6 @@
 # ==============================================================================
 # AuditCortex Laravel Webhook & Review Terminal Dockerfile
-# PHP 8.2 FPM + Nginx / Artisan Serve + SQLite / MySQL Support
+# PHP 8.4 CLI + Artisan Serve + SQLite / MySQL Support
 # ==============================================================================
 FROM php:8.4-cli-alpine
 

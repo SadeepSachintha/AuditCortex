@@ -24,7 +24,7 @@ Modern engineering teams waste countless hours in code reviews manually catching
 
 ```mermaid
 graph TD
-    GH[GitHub / GitLab Webhook] -->|HMAC SHA-256 Validated| ORCH[Laravel 12 Webhook Orchestrator]
+    GH[GitHub / GitLab Webhook] -->|HMAC SHA-256 Validated| ORCH[Laravel 13 Webhook Orchestrator]
     ORCH -->|Task Dispatch| QUEUE[Queue & Review Session Manager]
     QUEUE -->|Async REST Payload| ENGINE[FastAPI Python Multi-Agent Core]
 
@@ -97,7 +97,7 @@ AuditCortex runs **100% locally on loopback / private internal networks** with d
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Webhook & Orchestrator** | Laravel 12 (PHP 8.2+), Eloquent ORM, Database/Redis Queues, HMAC SHA-256 Webhook Signatures |
+| **Webhook & Orchestrator** | Laravel 13 (PHP 8.4+), Eloquent ORM, Database/Redis Queues, HMAC SHA-256 Webhook Signatures |
 | **Agent Execution Engine** | Python 3.14+, FastAPI, Tree-sitter Multi-Language Grammars, Uvicorn, Asynchronous Graph Coordination |
 | **Local LLM Runner** | Ollama / vLLM serving Qwen2.5-Coder / DeepSeek-Coder |
 | **Review Terminal UI** | Vue 3 Reactive Components, Vanilla Cyber-Defense Glassmorphism CSS, Split Git Diff Viewer, GitHub Inline Commentary Publisher |
@@ -107,7 +107,7 @@ AuditCortex runs **100% locally on loopback / private internal networks** with d
 ## 🚀 Quickstart Guide
 
 ### 1. Requirements
-- PHP 8.2+ with PDO SQLite / MySQL
+- PHP 8.4+ with PDO SQLite / MySQL
 - Python 3.10+ (Python 3.14 supported)
 - Node.js & npm
 
@@ -224,6 +224,7 @@ python -m agent_engine.test_pipeline
 php artisan test --filter=WebhookSecurityTest
 
 # Dependency security audits
+composer audit --locked
 pip-audit -r agent_engine/requirements.txt
 npm audit --omit=dev
 ```
