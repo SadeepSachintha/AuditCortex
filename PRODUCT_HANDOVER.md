@@ -24,14 +24,14 @@ The system uses a decoupled micro-architecture combining a robust web orchestrat
 ```mermaid
 graph TD
     subgraph "Ingestion & Developer Surface"
-        GH[GitHub App Webhooks] -->|HMAC SHA-256| ORCH[Laravel 12 Orchestrator]
+        GH[GitHub App Webhooks] -->|HMAC SHA-256| ORCH[Laravel 13 Orchestrator]
         GL[GitLab Webhooks] -->|Secret Token| ORCH
         DEV[Developer Browser] -->|Web UI / Review Terminal| ORCH
         CLI[Artisan CLI Scanner] -->|Local Execution| ENGINE
         CI[GitHub Actions CI / CD] -->|SARIF 2.1.0| GH_CODEQL[GitHub Security Alerts]
     end
 
-    subgraph "AuditCortex Orchestration Engine (Laravel 12 / Port 8000)"
+    subgraph "AuditCortex Orchestration Engine (Laravel 13 / Port 8000)"
         ORCH --> QUEUE[Queue & Job Dispatcher]
         QUEUE --> DB[(SQLite / MySQL Database)]
         ORCH --> CHK[GitHub Checks API & Merge Protection]
@@ -64,7 +64,7 @@ graph TD
 
 ## 3. Complete Codebase Inventory
 
-### 3.1 Backend Orchestration (Laravel 12)
+### 3.1 Backend Orchestration (Laravel 13)
 | File | Responsibility |
 | :--- | :--- |
 | [`app/Http/Controllers/ReviewTerminalController.php`](app/Http/Controllers/ReviewTerminalController.php) | Review terminal views, check run syncing, auto-fix branch generation, validated SARIF/patch downloads, and inline AI discussion. |
@@ -253,7 +253,7 @@ graph TD
 
 ### 7.1 Local Development (Windows)
 Double-click `start.bat`. This automatically:
-1. Verifies PHP 8.2+ and Python 3.10+ runtimes.
+1. Verifies PHP 8.4+ and Python 3.10+ runtimes.
 2. Initializes SQLite database and seeds 3 real-world attack vector PRs.
 3. Launches FastAPI Agent Core on `http://127.0.0.1:8080`.
 4. Launches Laravel Orchestrator on `http://127.0.0.1:8000`.
@@ -322,6 +322,6 @@ The platform has undergone end-to-end validation and an AppSec hardening pass:
 - **Verified Flow 7**: Slack and Microsoft Teams webhook incident alert dispatches (with SSRF allowlist protection).
 - **Verified Flow 8**: Standalone CLI scanner (`php artisan auditcortex:scan`) with symlink/realpath containment and gate exit codes.
 - **Verified Flow 9**: Standard OASIS SARIF 2.1.0 export with URI normalization and secret redaction.
-- **Verified Security Hardening**: Automated Python security suite (`agent_engine/tests/test_security_hardening.py`), Laravel feature suite (`tests/Feature/WebhookSecurityTest.php`), `pip-audit -r agent_engine/requirements.txt` (0 vulnerabilities), and `npm audit --omit=dev` (0 vulnerabilities).
+- **Verified Security Hardening**: Automated Python security suite (`agent_engine/tests/test_security_hardening.py`), Laravel feature suite (`tests/Feature/WebhookSecurityTest.php`), `composer audit --locked` (0 advisories on Laravel 13.46 / PHP 8.4), `pip-audit -r agent_engine/requirements.txt` (0 vulnerabilities), and `npm audit --omit=dev` (0 vulnerabilities).
 
 **AuditCortex is ready for production handover and immediate team adoption.**

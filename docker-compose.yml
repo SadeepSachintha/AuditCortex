@@ -27,7 +27,7 @@ services:
     networks:
       - auditcortex-network
 
-  # 2. Laravel 12 Webhook Orchestrator & Review Terminal UI
+  # 2. Laravel 13 Webhook Orchestrator & Review Terminal UI
   web-orchestrator:
     build:
       context: .
